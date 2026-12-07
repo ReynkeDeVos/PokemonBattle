@@ -8,8 +8,7 @@
   },
   "scripts": {
     "start": "node app.js",
-    "dev": "node --watch app.js",
-    "test": "node --test"
+    "dev": "node --watch app.js"
   },
   "license": "ISC",
   "dependencies": {
