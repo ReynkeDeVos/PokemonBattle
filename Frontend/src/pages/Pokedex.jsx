@@ -1,30 +1,24 @@
 import { useContext, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { Navigate, useNavigate, useParams } from 'react-router';
 
 import PokemonCard from '../components/PokemonCard';
 import { PokemonContext } from '../PokemonContext';
 
 export default function Pokedex() {
-  const { pokemonData, setPlayerPokemonId, setOpponentPokemonId } = useContext(PokemonContext);
+  const { roster, chooseFighter } = useContext(PokemonContext);
   const navigate = useNavigate();
-  const { player } = useParams();
+  const { side } = useParams();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedType, setSelectedType] = useState('');
 
-  const allTypes = [...new Set(pokemonData.flatMap((p) => p.type))].toSorted();
+  if (side !== 'player' && side !== 'opponent') return <Navigate to="/arena" replace />;
 
-  const filteredPokemon = pokemonData.filter((pokemon) => {
-    const matchesSearch = pokemon.name.english.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesType = selectedType === '' || pokemon.type.includes(selectedType);
-    return matchesSearch && matchesType;
-  });
-
-  const isSelectingPlayer = player === 'myPokemon';
+  const filteredPokemon = roster.filter(searchTerm, selectedType);
+  const isSelectingPlayer = side === 'player';
 
   const handleCardClick = (id) => {
-    if (isSelectingPlayer) setPlayerPokemonId(id);
-    else setOpponentPokemonId(id);
+    chooseFighter(side, id);
     navigate('/arena');
   };
 
@@ -55,7 +49,7 @@ export default function Pokedex() {
                 onChange={(e) => setSelectedType(e.target.value)}
                 className="select w-full bg-white/90 text-gray-900 sm:w-36">
                 <option value="">All Types</option>
-                {allTypes.map((type) => (
+                {roster.types.map((type) => (
                   <option key={type} value={type}>
                     {type}
                   </option>
@@ -65,7 +59,7 @@ export default function Pokedex() {
           </div>
 
           <p className="mt-2 text-center text-sm text-white/70 sm:text-left">
-            Showing {filteredPokemon.length} of {pokemonData.length} Pokemon
+            Showing {filteredPokemon.length} of {roster.size} Pokemon
           </p>
         </header>
 

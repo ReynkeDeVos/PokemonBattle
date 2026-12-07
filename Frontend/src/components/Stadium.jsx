@@ -1,6 +1,6 @@
 import AshKetchum from '../assets/images/Ash_Ketchum.avif';
 import StadiumImage from '../assets/images/stadium1.avif';
-import { backGifUrl, frontGifUrl } from '../pokemon';
+import { backGifUrl, frontGifUrl } from '../roster';
 import PokemonCard from './PokemonCard';
 
 // Arena and battle share this screen: both Pokémon face each other on the field, their cards left and right.

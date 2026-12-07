@@ -1,22 +1,18 @@
 import { useContext } from 'react';
 import { useNavigate } from 'react-router';
 
-import PixelButton from '../components/ui/PixelButton';
 import Stadium from '../components/Stadium';
+import PixelButton from '../components/ui/PixelButton';
 import { PokemonContext } from '../PokemonContext';
-import { randomPokemonId } from '../pokemon';
 
 export default function Arena() {
-  const { username, pokemonData, playerPokemonId, setPlayerPokemonId, opponentPokemonId, setOpponentPokemonId } =
-    useContext(PokemonContext);
+  const { username, matchup, randomizeFighter } = useContext(PokemonContext);
   const navigate = useNavigate();
-
-  const startBattle = () => navigate('/battle', { state: { playerPokemonId, opponentPokemonId } });
 
   return (
     <Stadium
-      playerId={playerPokemonId}
-      opponentId={opponentPokemonId}
+      playerId={matchup.player}
+      opponentId={matchup.opponent}
       header={
         <h1 className="frosted px-4 py-3 text-center text-3xl font-bold wrap-anywhere text-gray-900">
           Welcome, {username}!
@@ -24,10 +20,10 @@ export default function Arena() {
       }
       playerControls={
         <div className="flex gap-2">
-          <button onClick={() => navigate('/pokedex/myPokemon')} className="btn btn-primary">
+          <button onClick={() => navigate('/pokedex/player')} className="btn btn-primary">
             Choose Pokemon
           </button>
-          <button onClick={() => setPlayerPokemonId(randomPokemonId(pokemonData.length))} className="btn btn-secondary">
+          <button onClick={() => randomizeFighter('player')} className="btn btn-secondary">
             Random
           </button>
         </div>
@@ -37,14 +33,12 @@ export default function Arena() {
           <button onClick={() => navigate('/pokedex/opponent')} className="btn btn-primary">
             Choose Opponent
           </button>
-          <button
-            onClick={() => setOpponentPokemonId(randomPokemonId(pokemonData.length))}
-            className="btn btn-secondary">
+          <button onClick={() => randomizeFighter('opponent')} className="btn btn-secondary">
             Random
           </button>
         </div>
       }
-      footer={<PixelButton onClick={startBattle}>Fight!</PixelButton>}
+      footer={<PixelButton onClick={() => navigate('/battle')}>Fight!</PixelButton>}
     />
   );
 }

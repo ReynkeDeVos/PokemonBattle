@@ -1,90 +1,68 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import Confetti from 'react-confetti';
-import { useLocation, useNavigate } from 'react-router';
+import { Navigate, useNavigate } from 'react-router';
 
 import Arrow from '../assets/icons/arrow.avif';
 import Winner from '../assets/images/Winner.avif';
+import { applyAttack, createBattle, finishTurn } from '../battle';
 import Stadium from '../components/Stadium';
 import HPBar from '../components/ui/HPBar';
 import PixelButton from '../components/ui/PixelButton';
 import { PokemonContext } from '../PokemonContext';
-import { frontGifUrl, randomPokemonId } from '../pokemon';
+import { frontGifUrl } from '../roster';
 
 export default function BattleScreen() {
+  const { roster, matchup, replaceLoser } = useContext(PokemonContext);
+  const playerPokemon = roster.byId(matchup.player);
+  const opponentPokemon = roster.byId(matchup.opponent);
+
+  if (!playerPokemon || !opponentPokemon) return <Navigate to="/arena" replace />;
+
+  return (
+    <BattleView
+      key={`${playerPokemon.id}-${opponentPokemon.id}`}
+      playerPokemon={playerPokemon}
+      opponentPokemon={opponentPokemon}
+      replaceLoser={replaceLoser}
+    />
+  );
+}
+
+function BattleView({ playerPokemon, opponentPokemon, replaceLoser }) {
   const navigate = useNavigate();
-  const { playerPokemonId, opponentPokemonId } = useLocation().state;
-  const { pokemonData, setPlayerPokemonId, setOpponentPokemonId } = useContext(PokemonContext);
-  const playerPokemon = pokemonData.find((p) => p.id === playerPokemonId);
-  const opponentPokemon = pokemonData.find((p) => p.id === opponentPokemonId);
-  const playerFirst = playerPokemon.base.Speed >= opponentPokemon.base.Speed;
-
-  const [playerHP, setPlayerHP] = useState(playerPokemon.base.HP);
-  const [opponentHP, setOpponentHP] = useState(opponentPokemon.base.HP);
-  const [currentTurn, setCurrentTurn] = useState(playerFirst ? 'player' : 'opponent');
+  const fighters = { player: playerPokemon, opponent: opponentPokemon };
+  const [battle, setBattle] = useState(() => createBattle(playerPokemon, opponentPokemon));
   const [isAttacking, setIsAttacking] = useState(false);
-  const [fightLog, setFightLog] = useState(() => [
-    `${(playerFirst ? playerPokemon : opponentPokemon).name.english} is faster and attacks first!`,
-  ]);
   const logRef = useRef(null);
+  const timersRef = useRef([]);
 
-  const winner = playerHP === 0 ? opponentPokemon : opponentHP === 0 ? playerPokemon : null;
+  const winner = battle.winnerSide ? fighters[battle.winnerSide] : null;
 
   // Keep the newest log entry in view
   useEffect(() => {
-    logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [fightLog]);
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, [battle.log]);
 
-  const addToFightLog = (...entries) => setFightLog((prev) => [...prev, ...entries]);
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => timers.forEach(clearTimeout);
+  }, []);
 
   const handleFight = () => {
-    const playerTurn = currentTurn === 'player';
-    const [attacker, defender] = playerTurn ? [playerPokemon, opponentPokemon] : [opponentPokemon, playerPokemon];
     setIsAttacking(true);
 
     // The hit lands when the attacker reaches the defender, halfway through the lunge (index.css)
-    setTimeout(() => {
-      const useSpecialAttack = Math.random() < 0.25;
-      const useSpecialDefense = Math.random() < 0.25;
-      const attack = useSpecialAttack ? attacker.base['Sp. Attack'] : attacker.base.Attack;
-      const defense = useSpecialDefense ? defender.base['Sp. Defense'] : defender.base.Defense;
-      const damage = Math.round(Math.max((attack - (defense / 3) * 2) / 2, 10));
-      const defenderHP = Math.max((playerTurn ? opponentHP : playerHP) - damage, 0);
-
-      if (playerTurn) setOpponentHP(defenderHP);
-      else setPlayerHP(defenderHP);
-
-      addToFightLog(
-        <>
-          {attacker.name.english} uses {useSpecialAttack ? 'Special Attack' : 'Base Attack'} (<b>{attack}</b>)
-        </>,
-        <>
-          {defender.name.english} uses {useSpecialDefense ? 'Special Defense' : 'Base Defense'} (<b>{defense}</b>)
-        </>,
-        <>
-          {attacker.name.english} deals <b>{damage}</b> damage!
-        </>,
-        '───────────',
-      );
-      if (defenderHP === 0) {
-        addToFightLog(
-          <>
-            <b>{attacker.name.english}</b> wins the battle!
-          </>,
-        );
-      }
-    }, 350);
-
-    setTimeout(() => {
-      setCurrentTurn(playerTurn ? 'opponent' : 'player');
-      setIsAttacking(false);
-    }, 800);
+    timersRef.current.push(
+      setTimeout(() => setBattle((prev) => applyAttack(prev, fighters)), 350),
+      setTimeout(() => {
+        setBattle((prev) => finishTurn(prev));
+        setIsAttacking(false);
+      }, 800),
+    );
   };
 
   const returnToArena = () => {
-    // The winner stays, the loser is swapped for a random challenger
-    const randomId = randomPokemonId(pokemonData.length);
-    if (winner === playerPokemon) setOpponentPokemonId(randomId);
-    else setPlayerPokemonId(randomId);
+    replaceLoser(battle.winnerSide);
     navigate('/arena');
   };
 
@@ -93,7 +71,7 @@ export default function BattleScreen() {
       <img
         src={Arrow}
         alt={side === 'player' ? 'Your turn' : "Opponent's turn"}
-        className={`size-20 transition-opacity duration-300 ${currentTurn === side ? 'opacity-100' : 'opacity-0'}`}
+        className={`size-20 transition-opacity duration-300 ${battle.turn === side ? 'opacity-100' : 'opacity-0'}`}
       />
       <HPBar currentHP={hp} maxHP={maxHP} />
     </>
@@ -105,18 +83,16 @@ export default function BattleScreen() {
         playerId={playerPokemon.id}
         opponentId={opponentPokemon.id}
         battle
-        attacker={isAttacking ? currentTurn : null}
-        playerHud={hud('player', playerHP, playerPokemon.base.HP)}
-        opponentHud={hud('opponent', opponentHP, opponentPokemon.base.HP)}
+        attacker={isAttacking ? battle.turn : null}
+        playerHud={hud('player', battle.hp.player, playerPokemon.base.HP)}
+        opponentHud={hud('opponent', battle.hp.opponent, opponentPokemon.base.HP)}
         header={
           <div
             ref={logRef}
             className="frosted h-36 w-sm max-w-full overflow-y-auto px-3 py-2 text-gray-900 portrait:h-24">
             <h3 className="mb-1 text-sm font-bold">Battle Log</h3>
-            {fightLog.map((log, index) => (
-              <p key={index} className="text-xs">
-                {log}
-              </p>
+            {battle.log.map((entry, index) => (
+              <LogEntry key={index} entry={entry} />
             ))}
           </div>
         }
@@ -139,6 +115,31 @@ export default function BattleScreen() {
             </button>
           </div>
         </div>
+      )}
+    </>
+  );
+}
+
+function LogEntry({ entry }) {
+  if (entry.type === 'start') {
+    return <p className="text-xs">{entry.starter} is faster and attacks first!</p>;
+  }
+  return (
+    <>
+      <p className="text-xs">
+        {entry.attacker} uses {entry.useSpecialAttack ? 'Special Attack' : 'Base Attack'} (<b>{entry.attack}</b>)
+      </p>
+      <p className="text-xs">
+        {entry.defender} uses {entry.useSpecialDefense ? 'Special Defense' : 'Base Defense'} (<b>{entry.defense}</b>)
+      </p>
+      <p className="text-xs">
+        {entry.attacker} deals <b>{entry.damage}</b> damage!
+      </p>
+      <p className="text-xs">───────────</p>
+      {entry.ko && (
+        <p className="text-xs">
+          <b>{entry.attacker}</b> wins the battle!
+        </p>
       )}
     </>
   );
