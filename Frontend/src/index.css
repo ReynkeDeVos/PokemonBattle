@@ -103,3 +103,9 @@ button,
 a {
   user-select: auto;
 }
+
+/* Below-the-fold Pokédex cards skip layout/paint while off-screen without scrollbar jumping */
+.pokedex-card-deferred {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 16rem;
+}

@@ -1,11 +1,12 @@
-import { useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 
 import { fetchPokemonPage, fetchPokemonTypes } from '../api';
 import PokemonCard from '../components/PokemonCard';
 import { PokemonContext } from '../PokemonContext';
 
-const PAGE_SIZE = 24;
+const PAGE_SIZE = 36;
+const ABOVE_THE_FOLD_CARDS = 12;
 
 export default function Pokedex() {
   const { chooseFighter } = useContext(PokemonContext);
@@ -15,22 +16,29 @@ export default function Pokedex() {
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedType, setSelectedType] = useState('');
-  const [page, setPage] = useState(1);
   const [retryCount, setRetryCount] = useState(0);
   const [types, setTypes] = useState({ retry: 0, list: [] });
-  const [response, setResponse] = useState({ key: null, data: null, error: null });
+  const [feed, setFeed] = useState({
+    key: null,
+    items: [],
+    page: 0,
+    total: 0,
+    rosterTotal: 0,
+    totalPages: 0,
+    error: null,
+    loadingMore: false,
+  });
+
+  const sentinelRef = useRef(null);
+  const activeKeyRef = useRef(null);
+  const loadingMoreRef = useRef(false);
+  const prefetchRef = useRef({ key: null, page: 0, promise: null, controller: null });
 
   const isValidSide = side === 'player' || side === 'opponent';
 
   useEffect(() => {
     if (searchTerm === debouncedSearch) return;
-    const timer = setTimeout(
-      () => {
-        setDebouncedSearch(searchTerm);
-        setPage(1);
-      },
-      searchTerm ? 250 : 0,
-    );
+    const timer = setTimeout(() => setDebouncedSearch(searchTerm), searchTerm ? 250 : 0);
     return () => clearTimeout(timer);
   }, [searchTerm, debouncedSearch]);
 
@@ -43,36 +51,149 @@ export default function Pokedex() {
     return () => controller.abort();
   }, [isValidSide, retryCount]);
 
-  const requestKey = `${debouncedSearch}\0${selectedType}\0${page}\0${retryCount}`;
+  const queryKey = `${debouncedSearch}\0${selectedType}\0${retryCount}`;
+
+  const prefetchNext = useCallback((key, nextPage, totalPages, search, type) => {
+    prefetchRef.current.controller?.abort();
+    if (nextPage > totalPages) {
+      prefetchRef.current = { key: null, page: 0, promise: null, controller: null };
+      return;
+    }
+
+    const controller = new AbortController();
+    const promise = fetchPokemonPage({
+      search,
+      type,
+      page: nextPage,
+      limit: PAGE_SIZE,
+      signal: controller.signal,
+    })
+      .then((data) => ({ ok: true, data }))
+      .catch((err) => ({ ok: false, err }));
+
+    prefetchRef.current = { key, page: nextPage, promise, controller };
+  }, []);
 
   useEffect(() => {
     if (!isValidSide) return;
+
+    activeKeyRef.current = queryKey;
+    loadingMoreRef.current = false;
+    prefetchRef.current.controller?.abort();
+    prefetchRef.current = { key: null, page: 0, promise: null, controller: null };
 
     const controller = new AbortController();
     fetchPokemonPage({
       search: debouncedSearch,
       type: selectedType,
-      page,
+      page: 1,
       limit: PAGE_SIZE,
       signal: controller.signal,
     })
-      .then((data) => setResponse({ key: requestKey, data, error: null }))
+      .then((data) => {
+        if (activeKeyRef.current !== queryKey) return;
+        setFeed({
+          key: queryKey,
+          items: data.items,
+          page: 1,
+          total: data.total,
+          rosterTotal: data.rosterTotal,
+          totalPages: data.totalPages,
+          error: null,
+          loadingMore: false,
+        });
+        prefetchNext(queryKey, 2, data.totalPages, debouncedSearch, selectedType);
+      })
       .catch((err) => {
-        if (err.name !== 'AbortError') setResponse({ key: requestKey, data: null, error: err.message });
+        if (err.name === 'AbortError' || activeKeyRef.current !== queryKey) return;
+        setFeed({
+          key: queryKey,
+          items: [],
+          page: 0,
+          total: 0,
+          rosterTotal: 0,
+          totalPages: 0,
+          error: err.message,
+          loadingMore: false,
+        });
       });
 
-    return () => controller.abort();
-  }, [isValidSide, debouncedSearch, selectedType, page, requestKey]);
+    return () => {
+      controller.abort();
+      prefetchRef.current.controller?.abort();
+    };
+  }, [isValidSide, debouncedSearch, selectedType, queryKey, prefetchNext]);
+
+  const isInitialLoading = feed.key !== queryKey;
+  const hasMore = feed.key === queryKey && feed.page < feed.totalPages;
+  const currentPage = feed.key === queryKey ? feed.page : 0;
+
+  const loadMore = useCallback(async () => {
+    if (!hasMore || loadingMoreRef.current || activeKeyRef.current !== queryKey) return;
+
+    const nextPage = currentPage + 1;
+    loadingMoreRef.current = true;
+    setFeed((prev) => (prev.key === queryKey ? { ...prev, loadingMore: true, error: null } : prev));
+
+    let request = prefetchRef.current;
+    if (request.key !== queryKey || request.page !== nextPage || !request.promise) {
+      prefetchNext(queryKey, nextPage, nextPage, debouncedSearch, selectedType);
+      request = prefetchRef.current;
+    }
+
+    try {
+      const result = await request.promise;
+      if (activeKeyRef.current !== queryKey) return;
+
+      if (!result.ok) {
+        if (result.err?.name === 'AbortError') return;
+        setFeed((prev) => (prev.key === queryKey ? { ...prev, loadingMore: false, error: result.err.message } : prev));
+        return;
+      }
+
+      const { data } = result;
+      setFeed((prev) => {
+        if (prev.key !== queryKey) return prev;
+        const seen = new Set(prev.items.map((p) => p.id));
+        return {
+          ...prev,
+          items: [...prev.items, ...data.items.filter((p) => !seen.has(p.id))],
+          page: nextPage,
+          total: data.total,
+          rosterTotal: data.rosterTotal,
+          totalPages: data.totalPages,
+          error: null,
+          loadingMore: false,
+        };
+      });
+
+      prefetchNext(queryKey, nextPage + 1, data.totalPages, debouncedSearch, selectedType);
+    } finally {
+      if (activeKeyRef.current === queryKey) loadingMoreRef.current = false;
+    }
+  }, [hasMore, queryKey, currentPage, debouncedSearch, selectedType, prefetchNext]);
+
+  useEffect(() => {
+    if (!isValidSide || !hasMore || feed.error || feed.loadingMore) return;
+    const target = sentinelRef.current;
+    if (!target) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) loadMore();
+      },
+      { rootMargin: '800px 0px' },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [isValidSide, hasMore, feed.error, feed.loadingMore, loadMore]);
 
   if (!isValidSide) return <Navigate to="/arena" replace />;
 
-  const loading = response.key !== requestKey;
-  const data = response.data;
-  const error = response.key === requestKey ? response.error : null;
-  const items = data?.items ?? [];
-  const total = data?.total ?? 0;
-  const rosterTotal = data?.rosterTotal ?? 0;
-  const totalPages = data?.totalPages ?? 0;
+  const items = feed.items;
+  const error = feed.key === queryKey ? feed.error : null;
+  const total = feed.total;
+  const rosterTotal = feed.rosterTotal;
   const isSelectingPlayer = side === 'player';
 
   const handleCardClick = (pokemon) => {
@@ -80,17 +201,18 @@ export default function Pokedex() {
     navigate('/arena');
   };
 
-  const changePage = (nextPage) => {
-    setPage(nextPage);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
   const clearFilters = () => {
     setSearchTerm('');
     setDebouncedSearch('');
     setSelectedType('');
-    setPage(1);
   };
+
+  const summary =
+    isInitialLoading && items.length === 0
+      ? 'Loading Pokemon...'
+      : total === rosterTotal
+        ? `Showing ${items.length} of ${rosterTotal} Pokemon`
+        : `Showing ${items.length} of ${total} matching Pokemon (${rosterTotal} total)`;
 
   return (
     <div className="min-h-screen bg-slate-800 p-4">
@@ -116,10 +238,7 @@ export default function Pokedex() {
               />
               <select
                 value={selectedType}
-                onChange={(e) => {
-                  setSelectedType(e.target.value);
-                  setPage(1);
-                }}
+                onChange={(e) => setSelectedType(e.target.value)}
                 className="select w-full bg-white/90 text-gray-900 sm:w-36">
                 <option value="">All Types</option>
                 {types.list.map((type) => (
@@ -131,22 +250,18 @@ export default function Pokedex() {
             </div>
           </div>
 
-          <p className="mt-2 text-center text-sm text-white/70 sm:text-left">
-            {loading && !data
-              ? 'Loading Pokemon...'
-              : `Showing ${items.length} of ${total} matching Pokemon (${rosterTotal} total)`}
-          </p>
+          <p className="mt-2 text-center text-sm text-white/70 sm:text-left">{summary}</p>
         </header>
 
         <main>
-          {error ? (
+          {error && items.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-white">
               <p className="text-lg text-red-300">{error}</p>
               <button onClick={() => setRetryCount((c) => c + 1)} className="btn btn-ghost mt-4">
                 Try again
               </button>
             </div>
-          ) : loading && items.length === 0 ? (
+          ) : isInitialLoading && items.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-white/80">
               <p className="text-lg">Loading Pokemon...</p>
             </div>
@@ -160,39 +275,35 @@ export default function Pokedex() {
           ) : (
             <>
               <div
-                className={`flex flex-wrap justify-center gap-4 transition-opacity sm:gap-6 ${loading ? 'opacity-60' : 'opacity-100'}`}>
-                {items.map((pokemon) => (
-                  <button
-                    type="button"
-                    key={pokemon.id}
-                    aria-label={`Choose ${pokemon.name.english}`}
-                    className="group w-[calc(50%-0.5rem)] cursor-pointer sm:w-auto"
-                    onClick={() => handleCardClick(pokemon)}>
-                    <PokemonCard pokemon={pokemon} size="sm" />
-                  </button>
-                ))}
+                className={`flex flex-wrap justify-center gap-4 transition-opacity sm:gap-6 ${isInitialLoading ? 'opacity-60' : 'opacity-100'}`}>
+                {items.map((pokemon, index) => {
+                  const belowFold = index >= ABOVE_THE_FOLD_CARDS;
+                  return (
+                    <button
+                      type="button"
+                      key={pokemon.id}
+                      aria-label={`Choose ${pokemon.name.english}`}
+                      className={`group w-[calc(50%-0.5rem)] cursor-pointer sm:w-auto ${belowFold ? 'pokedex-card-deferred' : ''}`}
+                      onClick={() => handleCardClick(pokemon)}>
+                      <PokemonCard pokemon={pokemon} size="sm" lazy={belowFold} />
+                    </button>
+                  );
+                })}
               </div>
 
-              {totalPages > 1 && (
-                <nav aria-label="Pokedex pages" className="mt-8 flex items-center justify-center gap-4">
-                  <button
-                    type="button"
-                    onClick={() => changePage(page - 1)}
-                    disabled={page <= 1 || loading}
-                    className="btn btn-sm sm:btn-md">
-                    ← Previous
+              {error ? (
+                <div className="flex flex-col items-center justify-center py-8 text-white">
+                  <p className="text-sm text-red-300 sm:text-base">{error}</p>
+                  <button onClick={loadMore} className="btn btn-ghost btn-sm mt-2">
+                    Try again
                   </button>
-                  <span className="text-sm font-medium text-white/80 sm:text-base">
-                    Page {page} of {totalPages}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => changePage(page + 1)}
-                    disabled={page >= totalPages || loading}
-                    className="btn btn-sm sm:btn-md">
-                    Next →
-                  </button>
-                </nav>
+                </div>
+              ) : (
+                hasMore && (
+                  <div ref={sentinelRef} className="py-8 text-center text-sm text-white/70">
+                    {feed.loadingMore ? 'Loading more Pokemon...' : ''}
+                  </div>
+                )
               )}
             </>
           )}
