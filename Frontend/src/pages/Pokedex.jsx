@@ -40,7 +40,7 @@ export default function Pokedex() {
   const [selectedType, setSelectedType] = useState('');
   const [requestedPage, setRequestedPage] = useState(1);
   const [retryCount, setRetryCount] = useState(0);
-  const [types, setTypes] = useState({ retry: 0, list: [] });
+  const [types, setTypes] = useState([]);
   const [feed, setFeed] = useState({
     filterKey: null,
     requestKey: null,
@@ -70,13 +70,14 @@ export default function Pokedex() {
   }, [searchTerm, debouncedSearch]);
 
   useEffect(() => {
-    if (!isValidSide) return;
+    if (!isValidSide || types.length > 0) return;
+    void retryCount;
     const controller = new AbortController();
     fetchPokemonTypes({ signal: controller.signal })
-      .then((list) => setTypes({ retry: retryCount, list }))
+      .then(setTypes)
       .catch(() => {});
     return () => controller.abort();
-  }, [isValidSide, retryCount]);
+  }, [isValidSide, retryCount, types.length]);
 
   const filterKey = `${debouncedSearch}\0${selectedType}`;
   const requestKey = `${filterKey}\0${requestedPage}\0${retryCount}`;
@@ -115,17 +116,16 @@ export default function Pokedex() {
       if (cancelled) return;
 
       if (!result.ok) {
-        if (result.err.name === 'AbortError') return;
         setFeed((prev) => {
-          const sameFilter = prev.filterKey === filterKey;
+          const keepLoaded = requestedPage > 1 && prev.filterKey === filterKey;
           return {
             filterKey,
             requestKey,
-            loadedPage: sameFilter ? prev.loadedPage : 0,
-            items: requestedPage > 1 && sameFilter ? prev.items : [],
-            total: sameFilter ? prev.total : 0,
-            rosterTotal: sameFilter ? prev.rosterTotal : 0,
-            totalPages: sameFilter ? prev.totalPages : 0,
+            loadedPage: keepLoaded ? prev.loadedPage : 0,
+            items: keepLoaded ? prev.items : [],
+            total: keepLoaded ? prev.total : 0,
+            rosterTotal: keepLoaded ? prev.rosterTotal : 0,
+            totalPages: keepLoaded ? prev.totalPages : 0,
             error: result.err.message,
           };
         });
@@ -198,11 +198,13 @@ export default function Pokedex() {
   };
 
   const summary =
-    isInitialLoading && items.length === 0
-      ? 'Loading Pokemon...'
-      : total === rosterTotal
-        ? `Showing ${items.length} of ${rosterTotal} Pokemon`
-        : `Showing ${items.length} of ${total} matching Pokemon (${rosterTotal} total)`;
+    error && items.length === 0
+      ? null
+      : isInitialLoading && items.length === 0
+        ? 'Loading Pokemon...'
+        : total === rosterTotal
+          ? `Showing ${items.length} of ${rosterTotal} Pokemon`
+          : `Showing ${items.length} of ${total} matching Pokemon (${rosterTotal} total)`;
 
   return (
     <div className="min-h-screen bg-slate-800 p-4">
@@ -234,7 +236,7 @@ export default function Pokedex() {
                 }}
                 className="select w-full bg-white/90 text-gray-900 sm:w-36">
                 <option value="">All Types</option>
-                {types.list.map((type) => (
+                {types.map((type) => (
                   <option key={type} value={type}>
                     {type}
                   </option>
@@ -243,7 +245,7 @@ export default function Pokedex() {
             </div>
           </div>
 
-          <p className="mt-2 text-center text-sm text-white/70 sm:text-left">{summary}</p>
+          {summary && <p className="mt-2 text-center text-sm text-white/70 sm:text-left">{summary}</p>}
         </header>
 
         <main>
