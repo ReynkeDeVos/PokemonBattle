@@ -15,7 +15,7 @@ _Note: The backend is hosted on Render's free tier, so the first load might take
 ## Tech Stack
 
 **Frontend:** React 19, React Router 8, Tailwind CSS 4, DaisyUI 5, Vite 8  
-**Backend:** Node.js, Express 5  
+**Backend:** Node.js, Hono 4  
 **Deployed:** Netlify (frontend) + Render (backend)
 
 ## Running Locally
@@ -38,7 +38,7 @@ The frontend talks to the deployed backend by default. To use your local one, st
 
 ```txt
 Backend/
-├── app.js             # Express server + /pokemon, /pokemon/random, /pokemon/:id, /types routes
+├── app.js             # Hono server + /pokemon, /pokemon/random, /pokemon/:id, /types routes
 └── roster.js          # PokéAPI GraphQL loader, sprite URLs, filter/pagination + cache
 
 Frontend/src/

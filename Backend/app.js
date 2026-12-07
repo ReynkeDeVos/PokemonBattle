@@ -1,61 +1,70 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import cors from 'cors';
-import express from 'express';
+import { serve } from '@hono/node-server';
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { PROBLEM_JSON_CONTENT_TYPE, problemDetails, problemDetailsHandler } from 'hono-problem-details';
 import { createRosterLoader } from './roster.js';
 
 export function createApp(loadRoster = createRosterLoader()) {
-  const app = express();
-  app.use(cors());
+  const app = new Hono();
+  app.use('*', cors());
 
-  const withRoster = (handler) => async (req, res) => {
+  app.onError(
+    problemDetailsHandler({
+      autoInstance: true,
+      onUnhandledError: (err) => console.error(err),
+    }),
+  );
+
+  app.notFound((c) => {
+    const err = problemDetails({ status: 404, detail: 'Route not found', instance: c.req.path });
+    return c.json(err.problemDetails, 404, { 'Content-Type': PROBLEM_JSON_CONTENT_TYPE });
+  });
+
+  const withRoster = (handler) => async (c) => {
     let roster;
     try {
       roster = await loadRoster();
     } catch (err) {
       console.error(`PokéAPI is down: ${err.message}`);
-      return res.status(503).send({ error: 'The PokéAPI is down at the moment. Please try again later.' });
+      throw problemDetails({ status: 503, detail: 'The PokéAPI is down at the moment. Please try again later.' });
     }
-    handler(req, res, roster);
+    return handler(c, roster);
   };
 
   app.get(
     '/pokemon',
-    withRoster((req, res, roster) => {
-      res.send(roster.search(req.query));
-    }),
+    withRoster((c, roster) => c.json(roster.search(c.req.query()))),
   );
 
   app.get(
     '/pokemon/random',
-    withRoster((req, res, roster) => {
-      res.send(roster.random());
-    }),
+    withRoster((c, roster) => c.json(roster.random())),
   );
 
   app.get(
     '/pokemon/:id',
-    withRoster((req, res, roster) => {
-      if (!/^\d+$/.test(req.params.id)) return res.status(400).send({ error: 'Invalid Pokémon id' });
-      const pokemon = roster.byId(Number(req.params.id));
-      if (!pokemon) return res.status(404).send({ error: 'Pokémon not found' });
-      res.send(pokemon);
+    withRoster((c, roster) => {
+      const id = c.req.param('id');
+      if (!/^\d+$/.test(id)) throw problemDetails({ status: 400, detail: 'Invalid Pokémon id' });
+      const pokemon = roster.byId(Number(id));
+      if (!pokemon) throw problemDetails({ status: 404, detail: 'Pokémon not found' });
+      return c.json(pokemon);
     }),
   );
 
   app.get(
     '/types',
-    withRoster((req, res, roster) => {
-      res.send({ types: roster.types });
-    }),
+    withRoster((c, roster) => c.json({ types: roster.types })),
   );
 
   return app;
 }
 
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
-  const PORT = process.env.PORT || 3000;
-  createApp().listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
+  const port = Number(process.env.PORT) || 3000;
+  serve({ fetch: createApp().fetch, port }, (info) => {
+    console.log(`Server is running on port ${info.port}`);
   });
 }

@@ -124,11 +124,9 @@ test('createRosterLoader resets cache on HTTP 502, GraphQL errors, or empty rost
   assert.equal(roster.byId(1).name.english, 'Bulbasaur');
 });
 
-test('createApp serves filtered/paginated /pokemon, /pokemon/random, /pokemon/:id, and /types', async (t) => {
-  const realFetch = globalThis.fetch;
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
-    if (!String(url).includes('pokeapi.co')) return realFetch(url, init);
-    return Response.json({
+test('createApp serves filtered/paginated /pokemon, /pokemon/random, /pokemon/:id, /types, and RFC 9457 errors', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
       data: {
         pokemon: [
           makePokemonRow(1, 'Bulbasaur', { types: ['grass', 'poison'] }),
@@ -137,19 +135,15 @@ test('createApp serves filtered/paginated /pokemon, /pokemon/random, /pokemon/:i
           makePokemonRow(996, 'Frigibax', { types: ['dragon', 'ice'] }),
         ],
       },
-    });
-  });
+    }),
+  );
 
   const app = createApp();
-  const server = await new Promise((resolve) => {
-    const s = app.listen(0, () => resolve(s));
-  });
-  t.after(() => server.close());
 
-  const { port } = server.address();
-  const base = `http://127.0.0.1:${port}`;
-
-  const page1 = await fetch(`${base}/pokemon?limit=2&page=1`).then((r) => r.json());
+  const page1Res = await app.request('/pokemon?limit=2&page=1');
+  assert.equal(page1Res.status, 200);
+  assert.equal(page1Res.headers.get('access-control-allow-origin'), '*');
+  const page1 = await page1Res.json();
   assert.deepEqual(
     page1.items.map((p) => p.id),
     [1, 2],
@@ -159,7 +153,7 @@ test('createApp serves filtered/paginated /pokemon, /pokemon/random, /pokemon/:i
   assert.equal(page1.totalPages, 2);
   assert.equal(page1.types, undefined);
 
-  const filtered = await fetch(`${base}/pokemon?search=saur&type=poison&page=1&limit=10`).then((r) => r.json());
+  const filtered = await app.request('/pokemon?search=saur&type=poison&page=1&limit=10').then((r) => r.json());
   assert.deepEqual(
     filtered.items.map((p) => p.id),
     [1, 2],
@@ -167,49 +161,95 @@ test('createApp serves filtered/paginated /pokemon, /pokemon/random, /pokemon/:i
   assert.equal(filtered.total, 2);
   assert.equal(filtered.rosterTotal, 4);
 
-  const randomRes = await fetch(`${base}/pokemon/random`);
+  const randomRes = await app.request('/pokemon/random');
   assert.equal(randomRes.status, 200);
   const randomPoke = await randomRes.json();
   assert.ok([1, 2, 25, 996].includes(randomPoke.id));
   assert.ok(randomPoke.sprites.frontGif);
 
-  const byIdRes = await fetch(`${base}/pokemon/996`);
+  const byIdRes = await app.request('/pokemon/996');
   assert.equal(byIdRes.status, 200);
   assert.equal((await byIdRes.json()).name.english, 'Frigibax');
 
-  const missingRes = await fetch(`${base}/pokemon/9999`);
+  const missingRes = await app.request('/pokemon/9999');
   assert.equal(missingRes.status, 404);
+  assert.match(missingRes.headers.get('content-type') ?? '', /^application\/problem\+json/);
+  assert.deepEqual(await missingRes.json(), {
+    type: 'about:blank',
+    status: 404,
+    title: 'Not Found',
+    detail: 'Pokémon not found',
+    instance: '/pokemon/9999',
+  });
 
-  const badIdRes = await fetch(`${base}/pokemon/pikachu`);
+  const badIdRes = await app.request('/pokemon/pikachu');
   assert.equal(badIdRes.status, 400);
+  assert.match(badIdRes.headers.get('content-type') ?? '', /^application\/problem\+json/);
+  assert.deepEqual(await badIdRes.json(), {
+    type: 'about:blank',
+    status: 400,
+    title: 'Bad Request',
+    detail: 'Invalid Pokémon id',
+    instance: '/pokemon/pikachu',
+  });
 
-  const typesRes = await fetch(`${base}/types`);
+  const typesRes = await app.request('/types');
   assert.equal(typesRes.status, 200);
   assert.deepEqual(await typesRes.json(), { types: ['Dragon', 'Electric', 'Grass', 'Ice', 'Poison'] });
 });
 
-test('createApp returns 404 without calling loader on unknown paths and 503 when loader fails', async (t) => {
+test('createApp returns RFC 9457 404 on unknown paths, 503 when loader fails, and 500 on handler errors', async () => {
   let calls = 0;
+  let mode = 'fail';
   const app = createApp(async () => {
     calls += 1;
-    throw new Error('upstream down');
+    if (mode === 'fail') throw new Error('upstream down');
+    return {
+      search: () => {
+        throw new Error('bug inside search');
+      },
+      random: () => ({}),
+      byId: () => null,
+      types: [],
+    };
   });
 
-  const server = await new Promise((resolve) => {
-    const s = app.listen(0, () => resolve(s));
-  });
-  t.after(() => server.close());
-
-  const { port } = server.address();
-  const base = `http://127.0.0.1:${port}`;
-
-  const notFound = await fetch(`${base}/unknown`);
+  const notFound = await app.request('/unknown');
   assert.equal(notFound.status, 404);
   assert.equal(calls, 0);
+  assert.equal(notFound.headers.get('access-control-allow-origin'), '*');
+  assert.match(notFound.headers.get('content-type') ?? '', /^application\/problem\+json/);
+  assert.deepEqual(await notFound.json(), {
+    type: 'about:blank',
+    status: 404,
+    title: 'Not Found',
+    detail: 'Route not found',
+    instance: '/unknown',
+  });
 
   for (const path of ['/pokemon', '/pokemon/random', '/pokemon/25', '/types']) {
-    const res = await fetch(`${base}${path}`);
+    const res = await app.request(path);
     assert.equal(res.status, 503);
-    assert.deepEqual(await res.json(), { error: 'The PokéAPI is down at the moment. Please try again later.' });
+    assert.equal(res.headers.get('access-control-allow-origin'), '*');
+    assert.match(res.headers.get('content-type') ?? '', /^application\/problem\+json/);
+    assert.deepEqual(await res.json(), {
+      type: 'about:blank',
+      status: 503,
+      title: 'Service Unavailable',
+      detail: 'The PokéAPI is down at the moment. Please try again later.',
+      instance: path,
+    });
   }
+
+  mode = 'ok';
+  const internalErr = await app.request('/pokemon');
+  assert.equal(internalErr.status, 500);
+  assert.match(internalErr.headers.get('content-type') ?? '', /^application\/problem\+json/);
+  assert.deepEqual(await internalErr.json(), {
+    type: 'about:blank',
+    status: 500,
+    title: 'Internal Server Error',
+    detail: 'An unexpected error occurred',
+    instance: '/pokemon',
+  });
 });

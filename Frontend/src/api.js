@@ -11,8 +11,12 @@ async function requestJson(path, { signal } = {}) {
   }
 
   const data = await res.json().catch(() => null);
-  if (typeof data?.error === 'string') throw new Error(data.error);
-  if (!res.ok || !data) throw new Error(FALLBACK_ERROR);
+  if (!res.ok) {
+    const message =
+      typeof data?.detail === 'string' ? data.detail : typeof data?.error === 'string' ? data.error : FALLBACK_ERROR;
+    throw new Error(message);
+  }
+  if (!data) throw new Error(FALLBACK_ERROR);
   return data;
 }
 

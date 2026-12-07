@@ -50,9 +50,19 @@ test('fetchPokemonPage forwards search, type, page, and limit query params', asy
   assert.ok(requestedUrl.endsWith('/pokemon?page=2&limit=24&search=pika&type=Electric'));
 });
 
-test('api forwards server { error } messages and rejects malformed responses', async (t) => {
+test('api forwards RFC 9457 detail and legacy error messages, and rejects malformed responses', async (t) => {
   const responses = [
-    () => Response.json({ error: 'The PokéAPI is down at the moment.' }, { status: 503 }),
+    () =>
+      new Response(
+        JSON.stringify({
+          type: 'about:blank',
+          status: 503,
+          title: 'Service Unavailable',
+          detail: 'The PokéAPI is down at the moment.',
+        }),
+        { status: 503, headers: { 'Content-Type': 'application/problem+json; charset=utf-8' } },
+      ),
+    () => Response.json({ error: 'Legacy error message.' }, { status: 503 }),
     () => new Response('<html>502</html>', { status: 502 }),
     () => Response.json({}),
   ];
@@ -60,6 +70,7 @@ test('api forwards server { error } messages and rejects malformed responses', a
   t.mock.method(globalThis, 'fetch', async () => responses.shift()());
 
   await assert.rejects(() => fetchRandomPokemon(), /The PokéAPI is down at the moment\./);
+  await assert.rejects(() => fetchRandomPokemon(), /Legacy error message\./);
   await assert.rejects(() => fetchRandomPokemon(), /Could not load the Pokémon/);
   await assert.rejects(() => fetchRandomPokemon(), /Could not load the Pokémon/);
 });
