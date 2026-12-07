@@ -1,13 +1,12 @@
 import AshKetchum from '../assets/images/Ash_Ketchum.avif';
 import StadiumImage from '../assets/images/stadium1.avif';
-import { backGifUrl, frontGifUrl } from '../roster';
 import PokemonCard from './PokemonCard';
 
 // Arena and battle share this screen: both Pokémon face each other on the field, their cards left and right.
 // It's sized in rem, which index.css scales with the window (.stage), so it looks the same at every size.
 export default function Stadium({
-  playerId,
-  opponentId,
+  player,
+  opponent,
   battle,
   attacker,
   header,
@@ -28,7 +27,7 @@ export default function Stadium({
           {/* Feet in the middle of each one's quarter of the field (% of the stadium image). When the battle starts
               they walk up to the edge of the Pokéball and fight from there. The player comes second so it stands in front */}
           <Fighter
-            src={frontGifUrl(opponentId)}
+            src={opponent.sprites.frontGif}
             alt="Opponent Pokemon"
             hud={opponentHud}
             animation={
@@ -40,7 +39,7 @@ export default function Stadium({
             imgClassName="h-[7cqw]"
           />
           <Fighter
-            src={backGifUrl(playerId)}
+            src={player.sprites.backGif}
             alt="Your Pokemon"
             hud={playerHud}
             animation={
@@ -60,11 +59,11 @@ export default function Stadium({
         <main className="flex flex-1 items-center justify-between portrait:items-end portrait:justify-center portrait:gap-4">
           <section className="flex flex-col items-center gap-2">
             {playerControls}
-            <PokemonCard pokemonId={playerId} />
+            <PokemonCard pokemon={player} />
           </section>
           <section className="flex flex-col items-center gap-2">
             {opponentControls}
-            <PokemonCard pokemonId={opponentId} />
+            <PokemonCard pokemon={opponent} />
           </section>
         </main>
 

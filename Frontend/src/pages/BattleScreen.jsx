@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import Confetti from 'react-confetti';
 import { Navigate, useNavigate } from 'react-router';
 
+import { fetchRandomPokemon } from '../api';
 import Arrow from '../assets/icons/arrow.avif';
 import Winner from '../assets/images/Winner.avif';
 import { applyAttack, createBattle, finishTurn } from '../battle';
@@ -9,12 +10,11 @@ import Stadium from '../components/Stadium';
 import HPBar from '../components/ui/HPBar';
 import PixelButton from '../components/ui/PixelButton';
 import { PokemonContext } from '../PokemonContext';
-import { frontGifUrl } from '../roster';
 
 export default function BattleScreen() {
-  const { roster, matchup, replaceLoser } = useContext(PokemonContext);
-  const playerPokemon = roster.byId(matchup.player);
-  const opponentPokemon = roster.byId(matchup.opponent);
+  const { matchup, replaceLoser } = useContext(PokemonContext);
+  const playerPokemon = matchup.player;
+  const opponentPokemon = matchup.opponent;
 
   if (!playerPokemon || !opponentPokemon) return <Navigate to="/arena" replace />;
 
@@ -33,8 +33,11 @@ function BattleView({ playerPokemon, opponentPokemon, replaceLoser }) {
   const fighters = { player: playerPokemon, opponent: opponentPokemon };
   const [battle, setBattle] = useState(() => createBattle(playerPokemon, opponentPokemon));
   const [isAttacking, setIsAttacking] = useState(false);
+  const [returning, setReturning] = useState(false);
+  const [returnError, setReturnError] = useState(null);
   const logRef = useRef(null);
   const timersRef = useRef([]);
+  const returnControllerRef = useRef(null);
 
   const winner = battle.winnerSide ? fighters[battle.winnerSide] : null;
 
@@ -45,7 +48,10 @@ function BattleView({ playerPokemon, opponentPokemon, replaceLoser }) {
 
   useEffect(() => {
     const timers = timersRef.current;
-    return () => timers.forEach(clearTimeout);
+    return () => {
+      timers.forEach(clearTimeout);
+      returnControllerRef.current?.abort();
+    };
   }, []);
 
   const handleFight = () => {
@@ -61,9 +67,25 @@ function BattleView({ playerPokemon, opponentPokemon, replaceLoser }) {
     );
   };
 
-  const returnToArena = () => {
-    replaceLoser(battle.winnerSide);
-    navigate('/arena');
+  const returnToArena = async () => {
+    returnControllerRef.current?.abort();
+    const controller = new AbortController();
+    returnControllerRef.current = controller;
+    setReturnError(null);
+    setReturning(true);
+
+    try {
+      const challenger = await fetchRandomPokemon({ signal: controller.signal });
+      replaceLoser(battle.winnerSide, challenger);
+      navigate('/arena');
+    } catch (err) {
+      if (err.name !== 'AbortError') setReturnError(err.message);
+    } finally {
+      if (returnControllerRef.current === controller) {
+        returnControllerRef.current = null;
+        setReturning(false);
+      }
+    }
   };
 
   const hud = (side, hp, maxHP) => (
@@ -80,8 +102,8 @@ function BattleView({ playerPokemon, opponentPokemon, replaceLoser }) {
   return (
     <>
       <Stadium
-        playerId={playerPokemon.id}
-        opponentId={opponentPokemon.id}
+        player={playerPokemon}
+        opponent={opponentPokemon}
         battle
         attacker={isAttacking ? battle.turn : null}
         playerHud={hud('player', battle.hp.player, playerPokemon.base.HP)}
@@ -109,9 +131,10 @@ function BattleView({ playerPokemon, opponentPokemon, replaceLoser }) {
           <div className="frosted animate-slide-up p-10 text-center text-gray-900">
             <img src={Winner} alt="Winner" className="mx-auto mb-4 h-auto w-48" />
             <h2 className="text-2xl font-bold">{winner.name.english} Wins!</h2>
-            <img src={frontGifUrl(winner.id)} alt={winner.name.english} className="mx-auto my-4 h-36 w-auto" />
-            <button onClick={returnToArena} className="btn btn-primary mt-4">
-              Back to Arena
+            <img src={winner.sprites.frontGif} alt={winner.name.english} className="mx-auto my-4 h-36 w-auto" />
+            {returnError && <p className="mt-2 text-sm font-semibold text-red-800">{returnError}</p>}
+            <button onClick={returnToArena} disabled={returning} className="btn btn-primary mt-4">
+              {returning ? 'Finding challenger...' : 'Back to Arena'}
             </button>
           </div>
         </div>
