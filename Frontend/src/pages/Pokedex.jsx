@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 
-import { fetchPokemonPage } from '../api';
+import { fetchPokemonPage, fetchPokemonTypes } from '../api';
 import PokemonCard from '../components/PokemonCard';
 import { PokemonContext } from '../PokemonContext';
 
@@ -23,9 +23,25 @@ export default function Pokedex() {
   const isValidSide = side === 'player' || side === 'opponent';
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchTerm), searchTerm ? 250 : 0);
+    if (searchTerm === debouncedSearch) return;
+    const timer = setTimeout(
+      () => {
+        setDebouncedSearch(searchTerm);
+        setPage(1);
+      },
+      searchTerm ? 250 : 0,
+    );
     return () => clearTimeout(timer);
-  }, [searchTerm]);
+  }, [searchTerm, debouncedSearch]);
+
+  useEffect(() => {
+    if (!isValidSide) return;
+    const controller = new AbortController();
+    fetchPokemonTypes({ signal: controller.signal })
+      .then(setTypes)
+      .catch(() => {});
+    return () => controller.abort();
+  }, [isValidSide]);
 
   const requestKey = `${debouncedSearch}\0${selectedType}\0${page}\0${retryCount}`;
 
@@ -40,10 +56,7 @@ export default function Pokedex() {
       limit: PAGE_SIZE,
       signal: controller.signal,
     })
-      .then((data) => {
-        setTypes((prev) => (data.types?.length ? data.types : prev));
-        setResponse({ key: requestKey, data, error: null });
-      })
+      .then((data) => setResponse({ key: requestKey, data, error: null }))
       .catch((err) => {
         if (err.name !== 'AbortError') setResponse({ key: requestKey, data: null, error: err.message });
       });
@@ -98,10 +111,7 @@ export default function Pokedex() {
                 type="text"
                 placeholder="Search Pokemon..."
                 value={searchTerm}
-                onChange={(e) => {
-                  setSearchTerm(e.target.value);
-                  setPage(1);
-                }}
+                onChange={(e) => setSearchTerm(e.target.value)}
                 className="input w-full bg-white/90 text-gray-900 placeholder:text-gray-500 sm:w-48 md:w-64"
               />
               <select

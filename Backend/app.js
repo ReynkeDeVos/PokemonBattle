@@ -9,13 +9,14 @@ export function createApp(loadRoster = createRosterLoader()) {
   app.use(cors());
 
   const withRoster = (handler) => async (req, res) => {
+    let roster;
     try {
-      const roster = await loadRoster();
-      handler(req, res, roster);
+      roster = await loadRoster();
     } catch (err) {
       console.error(`PokéAPI is down: ${err.message}`);
-      res.status(503).send({ error: 'The PokéAPI is down at the moment. Please try again later.' });
+      return res.status(503).send({ error: 'The PokéAPI is down at the moment. Please try again later.' });
     }
+    handler(req, res, roster);
   };
 
   app.get(

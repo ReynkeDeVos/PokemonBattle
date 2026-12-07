@@ -157,7 +157,7 @@ test('createApp serves filtered/paginated /pokemon, /pokemon/random, /pokemon/:i
   assert.equal(page1.total, 4);
   assert.equal(page1.rosterTotal, 4);
   assert.equal(page1.totalPages, 2);
-  assert.deepEqual(page1.types, ['Dragon', 'Electric', 'Grass', 'Ice', 'Poison']);
+  assert.equal(page1.types, undefined);
 
   const filtered = await fetch(`${base}/pokemon?search=saur&type=poison&page=1&limit=10`).then((r) => r.json());
   assert.deepEqual(

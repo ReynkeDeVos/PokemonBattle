@@ -62,7 +62,6 @@ function createRoster(list) {
         page: safePage,
         limit: safeLimit,
         totalPages,
-        types,
       };
     },
   };
