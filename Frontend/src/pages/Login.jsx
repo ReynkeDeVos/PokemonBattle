@@ -1,39 +1,28 @@
 import { useContext, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
+import { fetchRandomPokemon } from '../api';
 import PikachuRunning from '../assets/icons/pikachu_running.avif';
 import Wallpaper from '../assets/images/wallpaper2.avif';
 import { PokemonContext } from '../PokemonContext';
 
-const API_URL = import.meta.env.VITE_API_URL ?? 'https://pokemonbattle-5ur0.onrender.com';
-
 export default function Login() {
-  const { username, setUsername, roster, loadRoster } = useContext(PokemonContext);
+  const { username, setUsername, matchup, setInitialMatchup } = useContext(PokemonContext);
   const navigate = useNavigate();
-  const loaded = roster.size > 0;
+  const loaded = Boolean(matchup.player && matchup.opponent);
   const [secondsWaited, setSecondsWaited] = useState(0);
   const [loadError, setLoadError] = useState(null);
   const [nameTooLong, setNameTooLong] = useState(false);
 
-  // Fetch Pokemon data and tick the fake progress bar until it arrives (the free-tier server usually wakes within ~80s)
+  // Fetch initial fighters and tick the fake progress bar until they arrive (the free-tier server wakes within ~80s)
   useEffect(() => {
     if (loaded || loadError) return;
 
     const controller = new AbortController();
-    fetch(`${API_URL}/pokemon`, { signal: controller.signal })
-      .then(async (res) => {
-        const data = await res.json().catch(() => null);
-        // The server sends { error } instead of the list when PokéAPI is down
-        if (data?.error) return setLoadError(data.error);
-        if (!res.ok || !Array.isArray(data) || data.length === 0) {
-          return setLoadError('Could not load the Pokémon. Please check your connection and try again.');
-        }
-        loadRoster(data);
-      })
+    Promise.all([fetchRandomPokemon({ signal: controller.signal }), fetchRandomPokemon({ signal: controller.signal })])
+      .then(([player, opponent]) => setInitialMatchup(player, opponent))
       .catch((err) => {
-        if (err.name !== 'AbortError') {
-          setLoadError('Could not load the Pokémon. Please check your connection and try again.');
-        }
+        if (err.name !== 'AbortError') setLoadError(err.message);
       });
 
     const interval = setInterval(() => setSecondsWaited((s) => s + 1), 1000);
@@ -41,7 +30,7 @@ export default function Login() {
       controller.abort();
       clearInterval(interval);
     };
-  }, [loaded, loadError, loadRoster]);
+  }, [loaded, loadError, setInitialMatchup]);
 
   const progress = Math.min((secondsWaited / 80) * 100, 100);
 

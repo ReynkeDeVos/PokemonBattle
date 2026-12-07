@@ -5,18 +5,13 @@ const isSide = (side) => side === 'player' || side === 'opponent';
 export function matchupReducer(state, action) {
   switch (action.type) {
     case 'init':
-      return {
-        player: action.roster.randomId(action.roll),
-        opponent: action.roster.randomId(action.roll),
-      };
+      return { player: action.player, opponent: action.opponent };
     case 'choose':
-      return isSide(action.side) ? { ...state, [action.side]: action.id } : state;
-    case 'randomize':
-      return isSide(action.side) ? { ...state, [action.side]: action.roster.randomId(action.roll) } : state;
+      return isSide(action.side) ? { ...state, [action.side]: action.pokemon } : state;
     case 'replaceLoser': {
       if (!isSide(action.winnerSide)) return state;
       const loser = action.winnerSide === 'player' ? 'opponent' : 'player';
-      return { ...state, [loser]: action.roster.randomId(action.roll) };
+      return { ...state, [loser]: action.pokemon };
     }
     default:
       return state;

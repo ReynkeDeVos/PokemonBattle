@@ -3,36 +3,52 @@ import test from 'node:test';
 import { createApp } from './app.js';
 import { createRosterLoader } from './roster.js';
 
-function makePokemonRow(id, name, { front = 'f.gif', back = 'b.gif', omitSprites = false, omitName = false } = {}) {
+function makePokemonRow(
+  id,
+  name,
+  {
+    types = ['electric'],
+    frontGif = `https://img.example/${id}-front.gif`,
+    backGif = `https://img.example/${id}-back.gif`,
+    artwork = `https://img.example/${id}.png`,
+    omitSprites = false,
+    omitName = false,
+    omitSpeed = false,
+  } = {},
+) {
+  const stats = [
+    { stat: { name: 'hp' }, base_stat: 35 },
+    { stat: { name: 'attack' }, base_stat: 55 },
+    { stat: { name: 'defense' }, base_stat: 40 },
+    { stat: { name: 'special-attack' }, base_stat: 50 },
+    { stat: { name: 'special-defense' }, base_stat: 50 },
+  ];
+  if (!omitSpeed) stats.push({ stat: { name: 'speed' }, base_stat: 90 });
+
   return {
     id,
     pokemonspecy: {
       pokemonspeciesnames: omitName ? [] : [{ name }],
     },
-    pokemontypes: [{ type: { name: 'electric' } }],
-    pokemonstats: [
-      { stat: { name: 'hp' }, base_stat: 35 },
-      { stat: { name: 'attack' }, base_stat: 55 },
-      { stat: { name: 'defense' }, base_stat: 40 },
-      { stat: { name: 'special-attack' }, base_stat: 50 },
-      { stat: { name: 'special-defense' }, base_stat: 50 },
-      { stat: { name: 'speed' }, base_stat: 90 },
-    ],
-    pokemonsprites: omitSprites ? [] : [{ sprites: { front_default: front, back_default: back } }],
+    pokemontypes: types.map((t) => ({ type: { name: t } })),
+    pokemonstats: stats,
+    pokemonsprites: omitSprites ? [] : [{ frontGif, backGif, artwork }],
   };
 }
 
-test('createRosterLoader keeps valid pokemon after id gaps and skips incomplete rows', async (t) => {
+test('createRosterLoader keeps valid pokemon after gaps, adds sprite URLs, and skips incomplete rows', async (t) => {
   t.mock.method(globalThis, 'fetch', async () =>
     Response.json({
       data: {
         pokemon: [
-          makePokemonRow(1, 'Bulbasaur'),
-          makePokemonRow(2, 'Ivysaur'),
-          makePokemonRow(3, 'MissingBack', { back: null }),
-          makePokemonRow(4, 'MissingSprites', { omitSprites: true }),
-          makePokemonRow(5, 'MissingName', { omitName: true }),
-          makePokemonRow(996, 'Frigibax'),
+          makePokemonRow(1, 'Bulbasaur', { types: ['grass', 'poison'] }),
+          makePokemonRow(2, 'Ivysaur', { types: ['grass', 'poison'] }),
+          makePokemonRow(3, 'MissingBack', { backGif: null }),
+          makePokemonRow(4, 'MissingArtwork', { artwork: null }),
+          makePokemonRow(5, 'MissingSprites', { omitSprites: true }),
+          makePokemonRow(6, 'MissingName', { omitName: true }),
+          makePokemonRow(7, 'MissingSpeed', { omitSpeed: true }),
+          makePokemonRow(996, 'Frigibax', { types: ['dragon', 'ice'] }),
         ],
       },
     }),
@@ -42,14 +58,20 @@ test('createRosterLoader keeps valid pokemon after id gaps and skips incomplete 
   const roster = await loadRoster();
 
   assert.deepEqual(
-    roster.map((p) => p.id),
+    roster.list.map((p) => p.id),
     [1, 2, 996],
   );
-  assert.deepEqual(roster[2], {
+  assert.deepEqual(roster.types, ['Dragon', 'Grass', 'Ice', 'Poison']);
+  assert.deepEqual(roster.byId(996), {
     id: 996,
     name: { english: 'Frigibax' },
-    type: ['Electric'],
+    type: ['Dragon', 'Ice'],
     base: { HP: 35, Attack: 55, Defense: 40, 'Sp. Attack': 50, 'Sp. Defense': 50, Speed: 90 },
+    sprites: {
+      artwork: 'https://img.example/996.png',
+      frontGif: 'https://img.example/996-front.gif',
+      backGif: 'https://img.example/996-back.gif',
+    },
   });
 });
 
@@ -98,17 +120,79 @@ test('createRosterLoader resets cache on HTTP 502, GraphQL errors, or empty rost
   await assert.rejects(() => loadRoster(), /no playable Pokémon/);
 
   const roster = await loadRoster();
-  assert.equal(roster.length, 1);
-  assert.equal(roster[0].id, 1);
+  assert.equal(roster.total, 1);
+  assert.equal(roster.byId(1).name.english, 'Bulbasaur');
 });
 
-test('createApp serves /pokemon, returns 503 on loader failure, and skips loader on 404 routes', async (t) => {
+test('createApp serves filtered/paginated /pokemon, /pokemon/random, /pokemon/:id, and /types', async (t) => {
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!String(url).includes('pokeapi.co')) return realFetch(url, init);
+    return Response.json({
+      data: {
+        pokemon: [
+          makePokemonRow(1, 'Bulbasaur', { types: ['grass', 'poison'] }),
+          makePokemonRow(2, 'Ivysaur', { types: ['grass', 'poison'] }),
+          makePokemonRow(25, 'Pikachu', { types: ['electric'] }),
+          makePokemonRow(996, 'Frigibax', { types: ['dragon', 'ice'] }),
+        ],
+      },
+    });
+  });
+
+  const app = createApp();
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  t.after(() => server.close());
+
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  const page1 = await fetch(`${base}/pokemon?limit=2&page=1`).then((r) => r.json());
+  assert.deepEqual(
+    page1.items.map((p) => p.id),
+    [1, 2],
+  );
+  assert.equal(page1.total, 4);
+  assert.equal(page1.rosterTotal, 4);
+  assert.equal(page1.totalPages, 2);
+  assert.deepEqual(page1.types, ['Dragon', 'Electric', 'Grass', 'Ice', 'Poison']);
+
+  const filtered = await fetch(`${base}/pokemon?search=saur&type=poison&page=1&limit=10`).then((r) => r.json());
+  assert.deepEqual(
+    filtered.items.map((p) => p.id),
+    [1, 2],
+  );
+  assert.equal(filtered.total, 2);
+  assert.equal(filtered.rosterTotal, 4);
+
+  const randomRes = await fetch(`${base}/pokemon/random`);
+  assert.equal(randomRes.status, 200);
+  const randomPoke = await randomRes.json();
+  assert.ok([1, 2, 25, 996].includes(randomPoke.id));
+  assert.ok(randomPoke.sprites.frontGif);
+
+  const byIdRes = await fetch(`${base}/pokemon/996`);
+  assert.equal(byIdRes.status, 200);
+  assert.equal((await byIdRes.json()).name.english, 'Frigibax');
+
+  const missingRes = await fetch(`${base}/pokemon/9999`);
+  assert.equal(missingRes.status, 404);
+
+  const badIdRes = await fetch(`${base}/pokemon/pikachu`);
+  assert.equal(badIdRes.status, 400);
+
+  const typesRes = await fetch(`${base}/types`);
+  assert.equal(typesRes.status, 200);
+  assert.deepEqual(await typesRes.json(), { types: ['Dragon', 'Electric', 'Grass', 'Ice', 'Poison'] });
+});
+
+test('createApp returns 404 without calling loader on unknown paths and 503 when loader fails', async (t) => {
   let calls = 0;
-  let mode = 'ok';
   const app = createApp(async () => {
     calls += 1;
-    if (mode === 'fail') throw new Error('upstream down');
-    return [{ id: 1, name: { english: 'Bulbasaur' } }];
+    throw new Error('upstream down');
   });
 
   const server = await new Promise((resolve) => {
@@ -123,13 +207,9 @@ test('createApp serves /pokemon, returns 503 on loader failure, and skips loader
   assert.equal(notFound.status, 404);
   assert.equal(calls, 0);
 
-  const ok = await fetch(`${base}/pokemon`);
-  assert.equal(ok.status, 200);
-  assert.deepEqual(await ok.json(), [{ id: 1, name: { english: 'Bulbasaur' } }]);
-  assert.equal(calls, 1);
-
-  mode = 'fail';
-  const errRes = await fetch(`${base}/pokemon`);
-  assert.equal(errRes.status, 503);
-  assert.deepEqual(await errRes.json(), { error: 'The PokéAPI is down at the moment. Please try again later.' });
+  for (const path of ['/pokemon', '/pokemon/random', '/pokemon/25', '/types']) {
+    const res = await fetch(`${base}${path}`);
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: 'The PokéAPI is down at the moment. Please try again later.' });
+  }
 });

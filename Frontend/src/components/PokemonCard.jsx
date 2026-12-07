@@ -1,6 +1,3 @@
-import { useContext } from 'react';
-import { PokemonContext } from '../PokemonContext';
-import { artworkUrl } from '../roster';
 import StatBar from './ui/StatBar';
 import TypeBadge from './ui/TypeBadge';
 
@@ -20,9 +17,7 @@ const sizes = {
   },
 };
 
-export default function PokemonCard({ pokemonId, size = 'md' }) {
-  const { roster } = useContext(PokemonContext);
-  const pokemon = roster.byId(pokemonId);
+export default function PokemonCard({ pokemon, size = 'md' }) {
   if (!pokemon) return null;
 
   const s = sizes[size];
@@ -34,7 +29,7 @@ export default function PokemonCard({ pokemonId, size = 'md' }) {
         <div className="flex justify-center pt-4 sm:pt-6">
           <div className={`${s.image} rounded-full bg-white shadow-inner`}>
             <img
-              src={artworkUrl(pokemonId)}
+              src={pokemon.sprites.artwork}
               alt={pokemon.name.english}
               className="size-full rounded-full object-contain"
               loading="lazy"

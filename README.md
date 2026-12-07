@@ -38,14 +38,14 @@ The frontend talks to the deployed backend by default. To use your local one, st
 
 ```txt
 Backend/
-├── app.js             # Express server + /pokemon route
-└── roster.js          # PokéAPI GraphQL loader + single-flight cache
+├── app.js             # Express server + /pokemon, /pokemon/random, /pokemon/:id, /types routes
+└── roster.js          # PokéAPI GraphQL loader, sprite URLs, filter/pagination + cache
 
 Frontend/src/
 ├── pages/             # Login, Arena, Battle, Pokedex
 ├── components/        # Stadium screen, Pokemon card + retro UI bits
-├── App.jsx            # Routes + global roster and matchup state
-├── roster.js          # Roster index, filtering, random picks + sprite URLs
+├── App.jsx            # Routes + active fighter matchup state
+├── api.js             # Backend HTTP client
 ├── matchup.js         # Player vs opponent matchup state transitions
 └── battle.js          # Pure battle turn, damage, and log state machine
 ```

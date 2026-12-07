@@ -8,14 +8,46 @@ export function createApp(loadRoster = createRosterLoader()) {
   const app = express();
   app.use(cors());
 
-  app.get('/pokemon', async (req, res) => {
+  const withRoster = (handler) => async (req, res) => {
     try {
-      res.send(await loadRoster());
+      const roster = await loadRoster();
+      handler(req, res, roster);
     } catch (err) {
       console.error(`PokéAPI is down: ${err.message}`);
       res.status(503).send({ error: 'The PokéAPI is down at the moment. Please try again later.' });
     }
-  });
+  };
+
+  app.get(
+    '/pokemon',
+    withRoster((req, res, roster) => {
+      res.send(roster.search(req.query));
+    }),
+  );
+
+  app.get(
+    '/pokemon/random',
+    withRoster((req, res, roster) => {
+      res.send(roster.random());
+    }),
+  );
+
+  app.get(
+    '/pokemon/:id',
+    withRoster((req, res, roster) => {
+      if (!/^\d+$/.test(req.params.id)) return res.status(400).send({ error: 'Invalid Pokémon id' });
+      const pokemon = roster.byId(Number(req.params.id));
+      if (!pokemon) return res.status(404).send({ error: 'Pokémon not found' });
+      res.send(pokemon);
+    }),
+  );
+
+  app.get(
+    '/types',
+    withRoster((req, res, roster) => {
+      res.send({ types: roster.types });
+    }),
+  );
 
   return app;
 }
