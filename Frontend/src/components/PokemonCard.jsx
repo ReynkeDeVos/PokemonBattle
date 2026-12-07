@@ -1,14 +1,6 @@
-import {
-  faFistRaised,
-  faHeartbeat,
-  faMeteor,
-  faShieldAlt,
-  faShieldVirus,
-  faTachometerAlt,
-} from '@fortawesome/free-solid-svg-icons';
 import { useContext } from 'react';
 import { PokemonContext } from '../PokemonContext';
-import { artworkUrl } from '../pokemon';
+import { artworkUrl } from '../roster';
 import StatBar from './ui/StatBar';
 import TypeBadge from './ui/TypeBadge';
 
@@ -29,8 +21,10 @@ const sizes = {
 };
 
 export default function PokemonCard({ pokemonId, size = 'md' }) {
-  const { pokemonData } = useContext(PokemonContext);
-  const pokemon = pokemonData.find((p) => p.id === pokemonId);
+  const { roster } = useContext(PokemonContext);
+  const pokemon = roster.byId(pokemonId);
+  if (!pokemon) return null;
+
   const s = sizes[size];
 
   return (
@@ -58,18 +52,12 @@ export default function PokemonCard({ pokemonId, size = 'md' }) {
           </div>
 
           <div className="mt-2 grid grid-cols-2 gap-1 sm:mt-3 sm:gap-1.5">
-            <StatBar icon={faHeartbeat} label="HP" value={pokemon.base.HP} color="green" size={size} />
-            <StatBar icon={faTachometerAlt} label="Speed" value={pokemon.base.Speed} color="yellow" size={size} />
-            <StatBar icon={faFistRaised} label="Atk" value={pokemon.base.Attack} color="red" size={size} />
-            <StatBar icon={faShieldAlt} label="Def" value={pokemon.base.Defense} color="blue" size={size} />
-            <StatBar icon={faMeteor} label="S-Atk" value={pokemon.base['Sp. Attack']} color="orange" size={size} />
-            <StatBar
-              icon={faShieldVirus}
-              label="S-Def"
-              value={pokemon.base['Sp. Defense']}
-              color="purple"
-              size={size}
-            />
+            <StatBar icon="hp" label="HP" value={pokemon.base.HP} color="green" size={size} />
+            <StatBar icon="speed" label="Speed" value={pokemon.base.Speed} color="yellow" size={size} />
+            <StatBar icon="attack" label="Atk" value={pokemon.base.Attack} color="red" size={size} />
+            <StatBar icon="defense" label="Def" value={pokemon.base.Defense} color="blue" size={size} />
+            <StatBar icon="spAttack" label="S-Atk" value={pokemon.base['Sp. Attack']} color="orange" size={size} />
+            <StatBar icon="spDefense" label="S-Def" value={pokemon.base['Sp. Defense']} color="purple" size={size} />
           </div>
         </div>
       </div>
