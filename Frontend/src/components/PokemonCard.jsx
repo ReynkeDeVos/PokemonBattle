@@ -17,7 +17,7 @@ const sizes = {
   },
 };
 
-export default function PokemonCard({ pokemon, size = 'md' }) {
+export default function PokemonCard({ pokemon, size = 'md', lazy = false }) {
   if (!pokemon) return null;
 
   const s = sizes[size];
@@ -32,7 +32,8 @@ export default function PokemonCard({ pokemon, size = 'md' }) {
               src={pokemon.sprites.artwork}
               alt={pokemon.name.english}
               className="size-full rounded-full object-contain"
-              loading="lazy"
+              loading={lazy ? 'lazy' : 'eager'}
+              decoding="async"
             />
           </div>
         </div>
