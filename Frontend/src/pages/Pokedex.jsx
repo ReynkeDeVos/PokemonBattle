@@ -17,7 +17,7 @@ export default function Pokedex() {
   const [selectedType, setSelectedType] = useState('');
   const [page, setPage] = useState(1);
   const [retryCount, setRetryCount] = useState(0);
-  const [types, setTypes] = useState([]);
+  const [types, setTypes] = useState({ retry: 0, list: [] });
   const [response, setResponse] = useState({ key: null, data: null, error: null });
 
   const isValidSide = side === 'player' || side === 'opponent';
@@ -38,10 +38,10 @@ export default function Pokedex() {
     if (!isValidSide) return;
     const controller = new AbortController();
     fetchPokemonTypes({ signal: controller.signal })
-      .then(setTypes)
+      .then((list) => setTypes({ retry: retryCount, list }))
       .catch(() => {});
     return () => controller.abort();
-  }, [isValidSide]);
+  }, [isValidSide, retryCount]);
 
   const requestKey = `${debouncedSearch}\0${selectedType}\0${page}\0${retryCount}`;
 
@@ -122,7 +122,7 @@ export default function Pokedex() {
                 }}
                 className="select w-full bg-white/90 text-gray-900 sm:w-36">
                 <option value="">All Types</option>
-                {types.map((type) => (
+                {types.list.map((type) => (
                   <option key={type} value={type}>
                     {type}
                   </option>
