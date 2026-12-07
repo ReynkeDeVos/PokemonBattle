@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 
 import { fetchPokemonPage, fetchPokemonTypes } from '../api';
@@ -7,7 +7,28 @@ import { PokemonContext } from '../PokemonContext';
 
 const PAGE_SIZE = 36;
 const ABOVE_THE_FOLD_CARDS = 12;
-const EMPTY_PREFETCH = { key: null, page: 0, promise: null, controller: null };
+const EMPTY_PREFETCH = { filterKey: null, page: 0, promise: null, controller: null };
+
+function startPrefetch(prefetchRef, filterKey, page, search, type) {
+  prefetchRef.current.controller?.abort();
+  const controller = new AbortController();
+  const promise = fetchPokemonPage({
+    search,
+    type,
+    page,
+    limit: PAGE_SIZE,
+    signal: controller.signal,
+  })
+    .then((data) => ({ ok: true, data }))
+    .catch((err) => {
+      if (prefetchRef.current.controller === controller) prefetchRef.current = EMPTY_PREFETCH;
+      return { ok: false, err };
+    });
+
+  const entry = { filterKey, page, promise, controller };
+  prefetchRef.current = entry;
+  return entry;
+}
 
 export default function Pokedex() {
   const { chooseFighter } = useContext(PokemonContext);
@@ -17,29 +38,34 @@ export default function Pokedex() {
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedType, setSelectedType] = useState('');
+  const [requestedPage, setRequestedPage] = useState(1);
   const [retryCount, setRetryCount] = useState(0);
   const [types, setTypes] = useState({ retry: 0, list: [] });
   const [feed, setFeed] = useState({
-    key: null,
+    filterKey: null,
+    requestKey: null,
+    loadedPage: 0,
     items: [],
-    page: 0,
     total: 0,
     rosterTotal: 0,
     totalPages: 0,
     error: null,
-    loadingMore: false,
   });
 
   const sentinelRef = useRef(null);
-  const activeKeyRef = useRef(null);
-  const loadingMoreRef = useRef(false);
   const prefetchRef = useRef(EMPTY_PREFETCH);
 
   const isValidSide = side === 'player' || side === 'opponent';
 
   useEffect(() => {
     if (searchTerm === debouncedSearch) return;
-    const timer = setTimeout(() => setDebouncedSearch(searchTerm), searchTerm ? 250 : 0);
+    const timer = setTimeout(
+      () => {
+        setDebouncedSearch(searchTerm);
+        setRequestedPage(1);
+      },
+      searchTerm ? 250 : 0,
+    );
     return () => clearTimeout(timer);
   }, [searchTerm, debouncedSearch]);
 
@@ -52,150 +78,109 @@ export default function Pokedex() {
     return () => controller.abort();
   }, [isValidSide, retryCount]);
 
-  const queryKey = `${debouncedSearch}\0${selectedType}\0${retryCount}`;
+  const filterKey = `${debouncedSearch}\0${selectedType}`;
+  const requestKey = `${filterKey}\0${requestedPage}\0${retryCount}`;
 
-  const startPageFetch = useCallback((key, page, search, type) => {
-    prefetchRef.current.controller?.abort();
-    const controller = new AbortController();
-    const promise = fetchPokemonPage({
-      search,
-      type,
-      page,
-      limit: PAGE_SIZE,
-      signal: controller.signal,
-    })
-      .then((data) => ({ ok: true, data }))
-      .catch((err) => {
-        if (prefetchRef.current.controller === controller) prefetchRef.current = EMPTY_PREFETCH;
-        return { ok: false, err };
-      });
-
-    const entry = { key, page, promise, controller };
-    prefetchRef.current = entry;
-    return entry;
-  }, []);
+  // Abort and drop prefetches only on filter change, retry, or unmount so page increments reuse them.
+  useEffect(() => {
+    if (!isValidSide) return;
+    return () => {
+      prefetchRef.current.controller?.abort();
+      prefetchRef.current = EMPTY_PREFETCH;
+    };
+  }, [isValidSide, filterKey, retryCount]);
 
   useEffect(() => {
     if (!isValidSide) return;
 
-    activeKeyRef.current = queryKey;
-    loadingMoreRef.current = false;
-    prefetchRef.current.controller?.abort();
-    prefetchRef.current = EMPTY_PREFETCH;
-
+    let cancelled = false;
     const controller = new AbortController();
-    fetchPokemonPage({
-      search: debouncedSearch,
-      type: selectedType,
-      page: 1,
-      limit: PAGE_SIZE,
-      signal: controller.signal,
-    })
-      .then((data) => {
-        if (activeKeyRef.current !== queryKey) return;
-        setFeed({
-          key: queryKey,
-          items: data.items,
-          page: 1,
-          total: data.total,
-          rosterTotal: data.rosterTotal,
-          totalPages: data.totalPages,
-          error: null,
-          loadingMore: false,
-        });
-        if (data.totalPages >= 2) startPageFetch(queryKey, 2, debouncedSearch, selectedType);
-      })
-      .catch((err) => {
-        if (err.name === 'AbortError' || activeKeyRef.current !== queryKey) return;
-        setFeed({
-          key: queryKey,
-          items: [],
-          page: 0,
-          total: 0,
-          rosterTotal: 0,
-          totalPages: 0,
-          error: err.message,
-          loadingMore: false,
-        });
-      });
-
-    return () => {
-      activeKeyRef.current = null;
-      controller.abort();
-      prefetchRef.current.controller?.abort();
-    };
-  }, [isValidSide, debouncedSearch, selectedType, queryKey, startPageFetch]);
-
-  const isInitialLoading = feed.key !== queryKey;
-  const hasMore = feed.key === queryKey && feed.page < feed.totalPages;
-  const currentPage = feed.key === queryKey ? feed.page : 0;
-
-  const loadMore = useCallback(async () => {
-    if (!hasMore || loadingMoreRef.current || activeKeyRef.current !== queryKey) return;
-
-    const nextPage = currentPage + 1;
-    loadingMoreRef.current = true;
-    setFeed((prev) => (prev.key === queryKey ? { ...prev, loadingMore: true, error: null } : prev));
 
     const cached = prefetchRef.current;
-    const request =
-      cached.key === queryKey && cached.page === nextPage && cached.promise
-        ? cached
-        : startPageFetch(queryKey, nextPage, debouncedSearch, selectedType);
+    const isCached = cached.filterKey === filterKey && cached.page === requestedPage && cached.promise;
+    const requestPromise = isCached
+      ? cached.promise
+      : fetchPokemonPage({
+          search: debouncedSearch,
+          type: selectedType,
+          page: requestedPage,
+          limit: PAGE_SIZE,
+          signal: controller.signal,
+        })
+          .then((data) => ({ ok: true, data }))
+          .catch((err) => ({ ok: false, err }));
 
-    try {
-      const result = await request.promise;
-      if (prefetchRef.current === request) prefetchRef.current = EMPTY_PREFETCH;
-      if (activeKeyRef.current !== queryKey) return;
+    requestPromise.then((result) => {
+      if (isCached && prefetchRef.current === cached) prefetchRef.current = EMPTY_PREFETCH;
+      if (cancelled) return;
 
       if (!result.ok) {
-        setFeed((prev) => (prev.key === queryKey ? { ...prev, loadingMore: false, error: result.err.message } : prev));
+        if (result.err.name === 'AbortError') return;
+        setFeed((prev) => {
+          const sameFilter = prev.filterKey === filterKey;
+          return {
+            filterKey,
+            requestKey,
+            loadedPage: sameFilter ? prev.loadedPage : 0,
+            items: requestedPage > 1 && sameFilter ? prev.items : [],
+            total: sameFilter ? prev.total : 0,
+            rosterTotal: sameFilter ? prev.rosterTotal : 0,
+            totalPages: sameFilter ? prev.totalPages : 0,
+            error: result.err.message,
+          };
+        });
         return;
       }
 
       const { data } = result;
-      setFeed((prev) =>
-        prev.key === queryKey
-          ? {
-              ...prev,
-              items: [...prev.items, ...data.items],
-              page: nextPage,
-              total: data.total,
-              rosterTotal: data.rosterTotal,
-              totalPages: data.totalPages,
-              error: null,
-              loadingMore: false,
-            }
-          : prev,
-      );
+      setFeed((prev) => ({
+        filterKey,
+        requestKey,
+        loadedPage: requestedPage,
+        items: requestedPage === 1 || prev.filterKey !== filterKey ? data.items : [...prev.items, ...data.items],
+        total: data.total,
+        rosterTotal: data.rosterTotal,
+        totalPages: data.totalPages,
+        error: null,
+      }));
 
-      if (nextPage + 1 <= data.totalPages) {
-        startPageFetch(queryKey, nextPage + 1, debouncedSearch, selectedType);
+      if (requestedPage < data.totalPages) {
+        startPrefetch(prefetchRef, filterKey, requestedPage + 1, debouncedSearch, selectedType);
       }
-    } finally {
-      if (activeKeyRef.current === queryKey) loadingMoreRef.current = false;
-    }
-  }, [hasMore, queryKey, currentPage, debouncedSearch, selectedType, startPageFetch]);
+    });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [isValidSide, debouncedSearch, selectedType, requestedPage, filterKey, requestKey]);
+
+  const loading = feed.requestKey !== requestKey;
+  const isInitialLoading = loading && (feed.filterKey !== filterKey || requestedPage === 1);
+  const isLoadingMore = loading && !isInitialLoading;
+  const hasMore = !isInitialLoading && feed.filterKey === filterKey && feed.loadedPage < feed.totalPages;
+  const error = feed.requestKey === requestKey ? feed.error : null;
 
   useEffect(() => {
-    if (!isValidSide || !hasMore || feed.error || feed.loadingMore) return;
+    if (!isValidSide || !hasMore || loading || error) return;
     const target = sentinelRef.current;
     if (!target) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0]?.isIntersecting) loadMore();
+        if (!entries[0]?.isIntersecting) return;
+        observer.disconnect();
+        setRequestedPage((p) => p + 1);
       },
       { rootMargin: '800px 0px' },
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [isValidSide, hasMore, feed.error, feed.loadingMore, loadMore]);
+  }, [isValidSide, hasMore, loading, error]);
 
   if (!isValidSide) return <Navigate to="/arena" replace />;
 
   const items = feed.items;
-  const error = feed.key === queryKey ? feed.error : null;
   const total = feed.total;
   const rosterTotal = feed.rosterTotal;
   const isSelectingPlayer = side === 'player';
@@ -209,6 +194,7 @@ export default function Pokedex() {
     setSearchTerm('');
     setDebouncedSearch('');
     setSelectedType('');
+    setRequestedPage(1);
   };
 
   const summary =
@@ -242,7 +228,10 @@ export default function Pokedex() {
               />
               <select
                 value={selectedType}
-                onChange={(e) => setSelectedType(e.target.value)}
+                onChange={(e) => {
+                  setSelectedType(e.target.value);
+                  setRequestedPage(1);
+                }}
                 className="select w-full bg-white/90 text-gray-900 sm:w-36">
                 <option value="">All Types</option>
                 {types.list.map((type) => (
@@ -298,14 +287,14 @@ export default function Pokedex() {
               {error ? (
                 <div className="flex flex-col items-center justify-center py-8 text-white">
                   <p className="text-sm text-red-300 sm:text-base">{error}</p>
-                  <button onClick={loadMore} className="btn btn-ghost btn-sm mt-2">
+                  <button onClick={() => setRetryCount((c) => c + 1)} className="btn btn-ghost btn-sm mt-2">
                     Try again
                   </button>
                 </div>
               ) : (
                 hasMore && (
                   <div ref={sentinelRef} className="py-8 text-center text-sm text-white/70">
-                    {feed.loadingMore ? 'Loading more Pokemon...' : ''}
+                    {isLoadingMore ? 'Loading more Pokemon...' : ''}
                   </div>
                 )
               )}
