@@ -107,5 +107,5 @@ a {
 /* Below-the-fold Pokédex cards skip layout/paint while off-screen without scrollbar jumping */
 .pokedex-card-deferred {
   content-visibility: auto;
-  contain-intrinsic-size: auto none auto 16rem;
+  contain-intrinsic-size: auto 13rem auto 16rem;
 }
